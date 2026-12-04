@@ -13,9 +13,9 @@ import shutil
 import threading
 from shutil import copy
 from os.path import splitext, exists, split as os_split
-from resources.lib.providers import s4f, subtitlesgr, subztv, yifi, tvsubs, moviesubs, subdl, addic7ed
+from resources.lib.providers import s4f, subtitlesgr, tvsubtitlesgr, subztv, yifi, tvsubs, moviesubs, subdl, addic7ed
 from resources.lib.utils import translator
-from resources.lib.utils.tools import Cancelled, Gated
+from resources.lib.utils.tools import Cancelled, Gated, NeedsPass
 from tulip import kodi as control
 from tulip.kodi import i18n as lang
 from tulip.log import log as log_debug
@@ -39,7 +39,8 @@ else:
 # English-only result sources (translation origins). Everything else is
 # native Greek. Used both for the language flag above and for ranking
 # Greek results ahead of English ones below.
-TR_SOURCES = ('subdl_tr', 'tvsubs_tr', 'moviesubs_tr', 'yifi_tr', 'addic7ed')
+TR_SOURCES = ('subtitlesgr_tr', 'subdl_tr', 'tvsubs_tr',
+              'moviesubs_tr', 'yifi_tr', 'addic7ed')
 
 
 def _lang_rank(item):
@@ -55,6 +56,8 @@ def _lang_rank(item):
 # Shown on the progress dialog while a source is being queried.
 SOURCE_LABELS = {
     'subtitlesgr': 'Subtitles.gr',
+    'subtitlesgr_tr': 'Subtitles.gr',
+    'tvsubtitlesgr': 'TvSubtitles.gr',
     'subztv': 'GreekSubs.net',
     's4f': 'Subs4Free',
     's4f_series': 'Subs4Series',
@@ -264,6 +267,7 @@ class Search:
 
                     threads = [
                         ('subtitlesgr', lambda: self.subtitlesgr(season_episode_query_nospace)),
+                        ('tvsubtitlesgr', lambda: self.tvsubtitlesgr(season_episode_query_nospace)),
                         ('s4f_series', lambda: self.s4f_series(_imdb_query(season_episode_query_nospace))),
                         ('subztv', lambda: self.subztv(_imdb_query(season_episode_query_nospace))),
                         ('tvsubs', lambda: self.tvsubs(_imdb_query(season_episode_query_nospace))),
@@ -288,6 +292,7 @@ class Search:
                             [
                                 ('subtitlesgr', lambda: self.subtitlesgr(title_query)),
                                 ('subtitlesgr', lambda: self.subtitlesgr(season_episode_query)),
+                                ('tvsubtitlesgr', lambda: self.tvsubtitlesgr(season_episode_query)),
                                 ('s4f_series', lambda: self.s4f_series(_imdb_query(title_query))),
                                 ('subztv', lambda: self.subztv(_imdb_query(title_query))),
                                 ('subdl', lambda: self.subdl(_imdb_query(title_query)))
@@ -308,6 +313,7 @@ class Search:
                     ]
 
                     en_jobs = [
+                        ('subtitlesgr_tr', lambda: self.subtitlesgr_en(query)),
                         ('subdl_tr', lambda: self.subdl_en(_imdb_query(query))),
                         ('moviesubs_tr', lambda: self.moviesubs_en(_imdb_query(query))),
                         ('yifi_tr', lambda: self.yifi_en(_imdb_query(query))),
@@ -333,6 +339,7 @@ class Search:
                     ]
 
                     en_jobs = [
+                        ('subtitlesgr_tr', lambda: self.subtitlesgr_en(query)),
                         ('subdl_tr', lambda: self.subdl_en(_imdb_query(query))),
                         ('moviesubs_tr', lambda: self.moviesubs_en(_imdb_query(query))),
                         ('yifi_tr', lambda: self.yifi_en(_imdb_query(query))),
@@ -361,6 +368,7 @@ class Search:
 
             threads = [
                 ('subtitlesgr', lambda: self.subtitlesgr(query)),
+                ('tvsubtitlesgr', lambda: self.tvsubtitlesgr(query)),
                 ('s4f', lambda: self.s4f(_imdb_query(query))),
                 ('s4f_series', lambda: self.s4f_series(_imdb_query(query))),
                 ('subztv', lambda: self.subztv(_imdb_query(query))),
@@ -401,6 +409,8 @@ class Search:
         # noinspection PyUnresolvedReferences
         f += [i for i in self.list if i['source'] == 'saved']
         f += [i for i in self.list if i['source'] == 'subtitlesgr']
+        f += [i for i in self.list if i['source'] == 'tvsubtitlesgr']
+        f += [i for i in self.list if i['source'] == 'subtitlesgr_tr']
         f += [i for i in self.list if i['source'] == 'subztv']
         f += [i for i in self.list if i['source'] == 's4f']
         f += [i for i in self.list if i['source'] == 's4f_series']
@@ -424,7 +434,13 @@ class Search:
 
             try:
 
-                if i['source'] == 'subztv':
+                if i['source'] == 'subtitlesgr':
+                    i['name'] = u'[SUBGR] {0}'.format(i['name'])
+                elif i['source'] == 'tvsubtitlesgr':
+                    i['name'] = u'[TVGR] {0}'.format(i['name'])
+                elif i['source'] == 'subtitlesgr_tr':
+                    i['name'] = u'[SUBGR-TR] {0}'.format(i['name'])
+                elif i['source'] == 'subztv':
                     i['name'] = u'[SUBZ] {0}'.format(i['name'])
                 elif i['source'] == 's4f':
                     i['name'] = u'[S4F] {0}'.format(i['name'])
@@ -670,6 +686,25 @@ class Search:
 
             pass
 
+    def tvsubtitlesgr(self, query=None):
+
+        if not query:
+
+            query = self.query
+
+        try:
+
+            if control.setting('tvsubtitlesgr') == 'false':
+                raise TypeError
+
+            result = tvsubtitlesgr.Tvsubtitlesgr().get(query)
+
+            return result
+
+        except TypeError:
+
+            pass
+
     def s4f(self, query=None):
 
         if not query:
@@ -802,6 +837,12 @@ class Search:
 
             pass
 
+    def subtitlesgr_en(self, query=None):
+
+        return self._english(
+            lambda: subtitlesgr.Subtitlesgr().get(query or self.query, language='english')
+        )
+
     def subdl_en(self, query=None):
 
         return self._english(
@@ -899,6 +940,7 @@ class Download:
 
         providers = {
             'subtitlesgr': subtitlesgr.Subtitlesgr,
+            'tvsubtitlesgr': tvsubtitlesgr.Tvsubtitlesgr,
             's4f': s4f.S4f,
             's4f_series': s4f.S4f,
             'subztv': subztv.Subztv,
@@ -911,6 +953,7 @@ class Download:
         # English sources for the translation fallback: download the English
         # file with the base provider, then machine-translate it.
         tr_sources = {
+            'subtitlesgr_tr': subtitlesgr.Subtitlesgr,
             'subdl_tr': subdl.Subdl,
             'tvsubs_tr': tvsubs.Tvsubs,
             'moviesubs_tr': moviesubs.Moviesubs,
@@ -999,6 +1042,15 @@ class Download:
                 # hand-off runs now that the download dialog has closed.
                 subtitle = self._handoff(provider, path, source, url)
 
+            except NeedsPass as gated:
+
+                # Same hand-off, different job: no captcha widget to tick, so
+                # nothing is minted - the browser only loads the page the
+                # provider names (waiting out any proof-of-work) and the
+                # worker picks up the download address it lands on.
+                page = gated.args[0] if gated.args else url
+                subtitle = self._handoff(provider, path, source, page, passive=True)
+
         if subtitle is not None:
 
             if control.setting('keep_subs') == 'true' and source != 'saved':
@@ -1048,21 +1100,25 @@ class Download:
 
         control.directory(self.syshandle)
 
-    def _handoff(self, provider, path, source, url):
+    def _handoff(self, provider, path, source, url, passive=False):
 
         '''
-        Downloads through the user's own browser when a captcha blocks the provider.
+        Downloads through the user's own browser when a gate blocks the provider.
 
-        The token is minted per request and answers only the page it was solved
-        on, so the file is produced by the browser itself: the listener collects
-        the archive address the browser lands on, and that archive is fetched
-        here like any other download. Nothing is solved on the user's behalf -
-        they tick the box, the address simply crosses over.
+        Captcha flow: the token is minted per request and answers only the page
+        it was solved on, so the file is produced by the browser itself: the
+        listener collects the archive address the browser lands on, and that
+        archive is fetched here like any other download. Nothing is solved on
+        the user's behalf - they tick the box, the address simply crosses over.
+
+        Passive flow (Anubis and friends): no widget to tick and no token to
+        mint. The browser only opens the given page and waits out the check;
+        the worker picks up the download address it lands on.
         '''
 
         from resources.lib.utils.s4f_capture import capture
 
-        archive = capture(url)
+        archive = capture(url, passive=passive)
 
         if not archive:
             return None
@@ -1083,6 +1139,14 @@ class Download:
             # A handed-over archive that is gated again means the temp file was
             # already collected; asking for a second browser round would loop.
             log_debug('Handed-over archive is gated again, giving up')
+
+            return None
+
+        except NeedsPass:
+
+            # Same verdict for the passive flow: the archive the browser
+            # produced is not fetcheable from here, and re-asking would loop.
+            log_debug('Handed-over archive needs a pass again, giving up')
 
             return None
 

@@ -21,7 +21,7 @@ import zipfile
 from io import BytesIO
 from urllib.parse import quote_plus, unquote_plus
 
-from resources.lib.utils import impersonate
+from resources.lib.utils import transport
 from resources.lib.utils.tools import (
     Cancelled, pick, cache_method, cache_duration, clean_title
 )
@@ -55,7 +55,7 @@ class Addic7ed:
 
         '''One page through the impersonating transport (or None).'''
 
-        sess = impersonate.session(timeout=timeout)
+        sess = transport.session(timeout=timeout)
 
         if sess is None:
             return None
@@ -68,12 +68,22 @@ class Addic7ed:
             log_debug('Addic7ed page request failed: ' + str(e))
             return None
         finally:
-            impersonate.close(sess)
+            transport.close(sess)
 
-        if response.status_code != 200 or not response.text:
+        if response.status_code != 200:
             return None
 
-        return response.text
+        # The body can be read only once; a second read hands back an empty
+        # response, which used to make this provider return nothing at all.
+        body = response.nodecode(True).content
+
+        if not body:
+            return None
+
+        if isinstance(body, bytes):
+            body = body.decode('utf-8', errors='replace')
+
+        return body
 
     @cache_method(cache_duration(440))
     def _show_id(self, title):
@@ -226,10 +236,10 @@ class Addic7ed:
 
             timeout = int(control.setting('timeout'))
 
-            sess = impersonate.session(timeout=timeout)
+            sess = transport.session(timeout=timeout)
 
             if sess is None:
-                log_debug('Addic7ed download needs script.module.curlcffi, skipping')
+                log_debug('Addic7ed transport unavailable, skipping')
                 return
 
             try:
@@ -237,7 +247,7 @@ class Addic7ed:
                     unquote_plus(url), headers={'Referer': self.base_link + '/'}, timeout=timeout
                 ).content
             finally:
-                impersonate.close(sess)
+                transport.close(sess)
 
             if data[:2] == b'PK':
                 return self._extract_zip(path, data)

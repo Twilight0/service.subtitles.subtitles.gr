@@ -19,7 +19,7 @@ import re
 import json
 import urllib.parse
 
-from resources.lib.utils import impersonate
+from resources.lib.utils import transport
 from resources.lib.utils.tools import Cancelled
 from tulip.log import log as log_debug
 
@@ -222,10 +222,10 @@ def translate_texts(texts, target='el', on_progress=None, is_cancelled=None):
     if not texts:
         return []
 
-    sess = impersonate.session(timeout=30)
+    sess = transport.session(timeout=30)
 
     if sess is None:
-        raise Exception('translation needs script.module.curlcffi')
+        raise Exception('translation transport unavailable')
 
     translated = []
 
@@ -256,7 +256,7 @@ def translate_texts(texts, target='el', on_progress=None, is_cancelled=None):
 
     finally:
 
-        impersonate.close(sess)
+        transport.close(sess)
 
     return translated
 

@@ -223,6 +223,8 @@ DONE_STATES = {
     'nocaptcha': ('no_captcha', False)
 }
 
+USERSCRIPT_VERSION = '3'
+
 # The userscript the page offers, with the address and the token baked in at
 # serve time. It is the bookmarklet promoted to a resident: the same form the
 # bookmarklet posts, fired automatically once the ticked token exists, handed
@@ -233,14 +235,18 @@ DONE_STATES = {
 USERSCRIPT = string.Template('''// ==UserScript==
 // @name        Subtitles.gr hand-off
 // @namespace   subtitles.gr
+// @version     $version
 // @match       *://www.subs4series.com/*
 // @match       *://subs4series.com/*
 // @grant       none
 // @run-at      document-idle
+// @updateURL   $self
+// @downloadURL $self
 // ==/UserScript==
 (function () {
   'use strict';
   var u = '$u';
+  var mode = '$mode';
   function handOver(extra) {
     location.href = u + '&c=' + encodeURIComponent(document.cookie) + (extra || '');
   }
@@ -249,25 +255,78 @@ USERSCRIPT = string.Template('''// ==UserScript==
     try { t = grecaptcha.getResponse(); } catch (e) {}
     return t;
   }
-  // After the tick the token sits in the page; poll gently until it does,
-  // then do exactly what the bookmarklet does: post the captcha form with
-  // the session it is holding, and report where the browser landed.
+  function captchaForm() {
+    var s = document.forms, i;
+    for (i = 0; i < s.length; i++) {
+      if (s[i].querySelector('[name="my_recaptcha_challenge_field"]')) { return s[i]; }
+    }
+    return null;
+  }
+  function challenge() {
+    // A proof-of-work check in progress. The real page replaces this one when
+    // the check passes, so handing over now would navigate away from it and
+    // break the check - the download would never be offered.
+    if (document.getElementById('anubis_challenge') ||
+        document.getElementById('anubis_version')) { return true; }
+    var s = document.getElementById('status');
+    return !!(s && /calculat|verif|checking|working/i.test(s.textContent || ''));
+  }
+  // Captcha mode: exactly what the bookmarklet does. As soon as the tick
+  // yields a token the hand-over happens - post the form the token belongs
+  // to and report where the browser landed, or, when the page carries no
+  // such form, hand the session over straight away.
+  // Passive mode (Anubis and friends): no widget to tick. If a captcha form
+  // turns up after all, the captcha path above takes over; otherwise give the
+  // page's own check a moment to pass, then hand over the session - the
+  // worker only needs the cookie and wherever the browser ended up.
+  // The page offers the subtitle through a /getSub- link when it does not
+  // print the captcha form itself. Following it is what the user would do by
+  // hand: if the site lets the request through, the response is the archive
+  // and its address is the answer. If it answers with the captcha page
+  // instead, the browser is sent there, where this same script picks up the
+  // tick and completes the hand-over.
+  function downloadLink() {
+    var a = document.querySelectorAll('a[href*="getSub-"]'), i;
+    for (i = 0; i < a.length; i++) {
+      if (a[i].href) { return a[i].href; }
+    }
+    return '';
+  }
+  function follow(link) {
+    fetch(link, {credentials: 'include'}).then(function (r) {
+      var type = (r.headers.get('content-type') || '').toLowerCase();
+      var url = r.url || '';
+      if (type.indexOf('zip') !== -1 || type.indexOf('octet-stream') !== -1 ||
+          /\\.(zip|rar|srt|sub)(\\?|$)/i.test(url)) {
+        handOver('&z=' + encodeURIComponent(url));
+      } else {
+        location.href = link;
+      }
+    })['catch'](function () { handOver(); });
+  }
+  // No widget anywhere: after a short grace period for one to render, ask the
+  // page for the subtitle directly. This is the case where the site does not
+  // challenge the browser at all, so waiting for a tick would wait forever.
+  // A proof-of-work check in progress is not that case: the real page is on
+  // its way, so the hand-over waits for it.
   var tries = 0;
   var timer = setInterval(function () {
     tries += 1;
-    if (tick()) {
+    var token = tick();
+    var f = captchaForm();
+    if (token) {
       clearInterval(timer);
-      var f = null, s = document.forms, i;
-      for (i = 0; i < s.length; i++) {
-        if (s[i].querySelector('[name="my_recaptcha_challenge_field"]')) { f = s[i]; break; }
-      }
       if (!f) { handOver(); return; }
       var b = new URLSearchParams(new FormData(f));
-      b.set('g-recaptcha-response', tick());
+      b.set('g-recaptcha-response', token);
       fetch(new URL(f.getAttribute('action') || '', location.href).href,
         {method: 'POST', body: b, credentials: 'include'}).then(function (r) {
           handOver('&z=' + encodeURIComponent(r.url || ''));
         })['catch'](function () { handOver(); });
+    } else if (!f && !challenge() && tries >= (mode === 'passive' ? 4 : 6)) {
+      clearInterval(timer);
+      var link = downloadLink();
+      if (link) { follow(link); } else { handOver(); }
     } else if (tries > 120) {
       clearInterval(timer);
     }
@@ -277,11 +336,12 @@ USERSCRIPT = string.Template('''// ==UserScript==
 
 class _State(object):
 
-    def __init__(self, token, target='', archive_mode=False):
+    def __init__(self, token, target='', archive_mode=False, passive=False):
 
         self.token = token
         self.target = target
         self.archive_mode = archive_mode
+        self.passive = passive
         self.value = ''
         self.archive = ''
         self.received = False
@@ -304,14 +364,22 @@ class _State(object):
 def _archive_ok(url):
 
     '''
-    True for the address the browser lands on after solving the captcha.
+    True for an address that really is the subtitle file.
 
-    The file comes back as /smp/tmp/<id>_<slug>_<n>.zip and is served with no
-    session at all. Anything else means the captcha was not accepted, and
-    treating that as a download would only produce a confusing failure later.
+    The usual file comes back as /smp/tmp/<id>_<slug>_<n>.zip and is served
+    with no session at all. When the site answers without a challenge at all,
+    the file can sit on another path, so an archive or subtitle extension
+    counts too. Anything else means the captcha was not accepted, and treating
+    that as a download would only produce a confusing failure later.
     '''
 
-    return url.startswith('http') and '/smp/' in url
+    if not url.startswith('http'):
+        return False
+
+    if '/smp/' in url:
+        return True
+
+    return bool(re.search(r'\.(zip|rar|srt|sub)(\?|$)', url, flags=re.I))
 
 
 def addon():
@@ -1045,11 +1113,15 @@ class _Handler(BaseHTTPRequestHandler):
 
         # Served with the listener's own address and the profile token baked
         # in, so there is nothing to configure: the manager that picks up the
-        # .user.js link offers it for install as-is.
+        # .user.js link offers it for install as-is. The mode travels with it:
+        # a passive hand-off waits out the page instead of waiting for a tick.
         state = self.server.state
         host = self.headers.get('Host') or '127.0.0.1'
         script = USERSCRIPT.safe_substitute(
             u='http://' + host + '/set?t=' + state.token,
+            mode='passive' if getattr(state, 'passive', False) else 'captcha',
+            version=USERSCRIPT_VERSION,
+            self='http://' + host + '/kodi.user.js',
         )
 
         self._send(script, content_type='text/javascript; charset=utf-8')
@@ -1111,14 +1183,16 @@ class _Server(ThreadingHTTPServer):
         self.strings = {}
 
 
-def _strings(archive_mode=False):
+def _strings(archive_mode=False, passive=False):
 
     '''
     Every string the page and the waiting dialog need, per job.
 
     The cookie import and the download hand-off share the page, the bookmarklet
     and the address line; they differ in what they promise the user and in what
-    they wait for, so only the wording changes here.
+    they wait for, so only the wording changes here. The passive hand-off
+    (Anubis and friends: no captcha widget) promises waiting instead of
+    ticking.
     '''
 
     strings = {
@@ -1157,17 +1231,30 @@ def _strings(archive_mode=False):
 
     if archive_mode:
 
-        strings.update({
-            'heading': lang(30356),
-            'title': lang(30356),
-            'subtitle': lang(30360),
-            'target_label': lang(30354),
-            'step2': lang(30357),
-            'waiting': lang(30357),
-            'line2': lang(30357),
-            'line3': lang(30358),
-            'line3_min': lang(30373),
-        })
+        if passive:
+            strings.update({
+                'heading': lang(30394),
+                'title': lang(30394),
+                'subtitle': lang(30395),
+                'target_label': lang(30354),
+                'step2': lang(30396),
+                'waiting': lang(30396),
+                'line2': lang(30396),
+                'line3': lang(30358),
+                'line3_min': lang(30373),
+            })
+        else:
+            strings.update({
+                'heading': lang(30356),
+                'title': lang(30356),
+                'subtitle': lang(30360),
+                'target_label': lang(30354),
+                'step2': lang(30357),
+                'waiting': lang(30357),
+                'line2': lang(30357),
+                'line3': lang(30358),
+                'line3_min': lang(30373),
+            })
 
     else:
 
@@ -1226,8 +1313,7 @@ def capture_token():
     return token
 
 
-def _serve(target='', archive_mode=False):
-
+def _serve(target='', archive_mode=False, passive=False):
     '''
     Binds the listener, puts the address on screen, waits for one hand-over.
 
@@ -1238,8 +1324,8 @@ def _serve(target='', archive_mode=False):
 
     addresses = lan_addresses()
 
-    state = _State(capture_token(), target, archive_mode)
-    strings = _strings(archive_mode)
+    state = _State(capture_token(), target, archive_mode, passive)
+    strings = _strings(archive_mode, passive)
     wanted = pinned_port()
     pinned = False
     server = None
@@ -1388,18 +1474,22 @@ def run():
         xbmcgui.Dialog().notification(lang(30330), lang(30334), time=4000, sound=False)
 
 
-def capture(target):
+def capture(target, passive=False):
 
     '''
     Download hand-off: returns the archive address the browser produced, or ''.
 
-    Nothing here talks to Subs4Series and nothing is solved on the user's
-    behalf. Their browser posts the form it is already holding, with the token
-    they ticked, and lands on the archive; this only carries that address back
-    so the download can be completed locally.
+    Captcha flow: nothing here talks to Subs4Series and nothing is solved on
+    the user's behalf. Their browser posts the form it is already holding, with
+    the token they ticked, and lands on the archive; this only carries that
+    address back so the download can be completed locally.
+
+    Passive flow: no tick, no token. The browser only opens the given page and
+    waits out whatever check it runs; the archive address still comes back the
+    same way.
     '''
 
-    state = _serve(target, True)
+    state = _serve(target, True, passive)
 
     if state is None:
         return ''

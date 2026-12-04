@@ -144,10 +144,6 @@ msgctxt "#30242"
 msgid "Session cookie (PHPSESSID)"
 msgstr ""
 
-msgctxt "#30252"
-msgid "Install curl_cffi dependency"
-msgstr ""
-
 msgctxt "#30262"
 msgid "Session saved"
 msgstr ""
@@ -160,20 +156,12 @@ msgctxt "#30272"
 msgid "Installation could not be completed.\n\nEnable a repository that hosts %s and try again."
 msgstr ""
 
-msgctxt "#30273"
-msgid "curl_cffi enabled, restart Kodi"
-msgstr ""
-
 msgctxt "#30274"
 msgid "%s could not be enabled."
 msgstr ""
 
 msgctxt "#30276"
 msgid "Enable %s %s?"
-msgstr ""
-
-msgctxt "#30277"
-msgid "curl_cffi ready"
 msgstr ""
 
 msgctxt "#30280"
@@ -244,6 +232,10 @@ msgctxt "#30296"
 msgid "Seconds to wait for a search response before giving up."
 msgstr ""
 
+msgctxt "#30297"
+msgid "TvSubtitles.gr"
+msgstr ""
+
 msgctxt "#30298"
 msgid "Minimum filename match score for a subtitle to be marked as in sync."
 msgstr ""
@@ -274,10 +266,6 @@ msgstr ""
 
 msgctxt "#30306"
 msgid "Delete all cached search results. Use after provider changes."
-msgstr ""
-
-msgctxt "#30307"
-msgid "Install the optional curl_cffi addon for older Kodi versions."
 msgstr ""
 
 msgctxt "#30308"
@@ -394,6 +382,10 @@ msgstr ""
 
 msgctxt "#30336"
 msgid "This page hands over the session cookie from your own logged-in browser. Nothing is solved or bypassed."
+msgstr ""
+
+msgctxt "#30337"
+msgid "Searches TvSubtitles.gr, the series companion of Subtitles.gr, for greek episode subtitles. Leave enabled together with Subtitles.gr so movies and series are both covered."
 msgstr ""
 
 msgctxt "#30338"
@@ -603,3 +595,19 @@ msgstr "Show a Load local subtitle entry above results when saved subtitles exis
 msgctxt "#30390"
 msgid "Load local subtitle..."
 msgstr "Load local subtitle..."
+
+msgctxt "#30393"
+msgid "Open this page and wait"
+msgstr "Open this page and wait"
+
+msgctxt "#30394"
+msgid "Subs4Series check"
+msgstr "Subs4Series check"
+
+msgctxt "#30395"
+msgid "This page is proving you are human - no captcha to tick, just keep it open until the subtitle arrives."
+msgstr "This page is proving you are human - no captcha to tick, just keep it open until the subtitle arrives."
+
+msgctxt "#30396"
+msgid "Open the page in your browser and wait for the check to pass, then the download continues by itself."
+msgstr "Open the page in your browser and wait for the check to pass, then the download continues by itself."

@@ -28,7 +28,7 @@ from urllib.error import HTTPError
 from urllib.request import urlopen, Request
 from urllib.parse import quote_plus, unquote_plus
 
-from resources.lib.utils import impersonate
+from resources.lib.utils import transport
 from resources.lib.utils.tools import Cancelled, pick, cache_method, cache_duration, randomagent
 from tulip import kodi as control
 from tulip.log import log as log_debug
@@ -165,10 +165,10 @@ class Subdl:
 
         '''Reads one HTML page through the impersonating transport.'''
 
-        sess = impersonate.session(timeout=timeout)
+        sess = transport.session(timeout=timeout)
 
         if sess is None:
-            log_debug('Subdl needs script.module.curlcffi for title pages, skipping')
+            log_debug('Subdl transport unavailable for title pages, skipping')
             return None
 
         try:
@@ -177,7 +177,7 @@ class Subdl:
             log_debug('Subdl page request failed: ' + str(e))
             return None
         finally:
-            impersonate.close(sess)
+            transport.close(sess)
 
         if response.status_code != 200:
             log_debug('Subdl page returned HTTP {0}: {1}'.format(response.status_code, url))
@@ -482,7 +482,7 @@ class Subdl:
                 data = urlopen(req, timeout=timeout).read()
             except HTTPError as e:
                 # the file host is not challenged, but fall back to impersonation
-                sess = impersonate.session(timeout=timeout)
+                sess = transport.session(timeout=timeout)
 
                 if sess is None:
                     raise
@@ -492,7 +492,7 @@ class Subdl:
                         url, headers={'Referer': self.base_link + '/'}, timeout=timeout
                     ).content
                 finally:
-                    impersonate.close(sess)
+                    transport.close(sess)
 
             if data[:4] != b'PK\x03\x04':
                 raise Exception('Subdl did not return an archive')

@@ -19,8 +19,8 @@ import zipfile
 from http.cookiejar import CookieJar
 from urllib.request import HTTPCookieProcessor, build_opener
 
-from resources.lib.utils.tools import Cancelled, Gated, pick, cache_method, cache_duration, randomagent
-from resources.lib.utils import impersonate
+from resources.lib.utils.tools import Cancelled, Gated, NeedsPass, pick, cache_method, cache_duration, randomagent
+from resources.lib.utils import transport
 from tulip import kodi as control
 from netclient import Net
 from domparsers import parseDOM
@@ -56,16 +56,16 @@ class S4f:
     def _series_search(self, keyword, timeout):
 
         '''
-        Series search goes through the TLS-impersonating transport: subs4series
-        sits behind Cloudflare (which rejects urllib outright) plus Anubis.
+        Series search goes through the modern stdlib transport: subs4series
+        sits behind Cloudflare plus Anubis, and the Chrome150-ordered
+        handshake is what passes the modern-client checks. No native modules
+        involved, so this runs on every Kodi box including Android.
         Returns a list of (url, title, downloads) tuples.
         '''
 
-        sess = impersonate.session(timeout=timeout)
+        from netclient import modern_session
 
-        if sess is None:
-            log_debug('S4f series search needs script.module.curlcffi, skipping')
-            return []
+        sess = modern_session(timeout=timeout)
 
         url = '/'.join([self.base_tv_link, self.search.format(quote_plus(keyword))])
 
@@ -75,7 +75,7 @@ class S4f:
             log_debug('S4f series search request failed: ' + str(e))
             return []
         finally:
-            impersonate.close(sess)
+            sess.close()
 
         result = response.text
 
@@ -366,80 +366,125 @@ class S4f:
     def _series_download(self, path, url, timeout):
 
         '''
-        Series download runs through the TLS-impersonating transport and honours
-        a user-supplied session cookie (subs4series rate-limits downloads behind
-        a reCAPTCHA, which the user clears in their own browser and hands over
-        via the 's4f.session' setting).
+        Series download honours a user-supplied session cookie (subs4series
+        rate-limits downloads behind a reCAPTCHA, which the user clears in
+        their own browser and hands over via the 's4f.session' setting).
 
-        The gate comes back in two shapes: the subtitle page links to
-        /getSub-<token>, or it embeds the reCAPTCHA form itself. Both are
-        followed here, and when only the form is served its own hidden fields
-        are replayed once, so a session that was already vetted in a browser is
-        not discarded just because the form is still printed.
+        Each usable transport is tried in turn: the same page can gate one
+        fingerprint while waving another through, so a challenged response is
+        worth one retry through the other transport before the user is asked
+        to open a browser. Only when every transport is gated does the hand
+        off run - captcha first, proof-of-work pass second.
+
+        The gate comes back in shapes: the subtitle page links to
+        /getSub-<token>, it embeds the reCAPTCHA form itself, or it answers
+        with an Anubis proof-of-work that this client cannot compute. The
+        first two are followed here, and when only the form is served its own
+        hidden fields are replayed once, so a session that was already vetted
+        in a browser is not discarded just because the form is still printed.
         '''
 
-        sess = impersonate.session(
+        last_error = None
+        last_gate = None
+
+        for name, sess in transport.sessions(
             cookie=control.setting('s4f.session'), timeout=timeout
-        )
-
-        if sess is None:
-            log_debug('S4f series download needs script.module.curlcffi, skipping')
-            return
-
-        try:
+        ):
             try:
                 page = sess.get(url, headers={'Referer': self.base_tv_link + '/'}, timeout=timeout)
-                html, data = page.text, page.content
+                # The body can be read only once: reading it a second time
+                # hands back an empty response.
+                data = page.nodecode(True).content
+                html = data.decode('utf-8', errors='replace')
             except Exception as e:
-                log_debug('S4f series download page failed: ' + str(e))
-                return
+                log_debug('S4f series download page failed ({0}): {1}'.format(name, e))
+                last_error = e
+                transport.close(sess)
+                continue
 
-            post_url = url
+            try:
+                post_url = url
 
-            if data[:4] != b'PK\x03\x04' and not self._captcha(html):
+                if data[:4] != b'PK\x03\x04' and not self._captcha(html):
 
-                links = re.findall(r'''href=["'](/getSub-.+?)["']''', html, flags=re.I | re.S)
+                    links = re.findall(r'''href=["'](/getSub-.+?)["']''', html, flags=re.I | re.S)
 
-                if links:
-                    post_url = self._absolute(self.base_tv_link, links[0])
+                    if links:
+                        post_url = self._absolute(self.base_tv_link, links[0])
 
-                    try:
-                        response = sess.get(
-                            post_url, headers={'Referer': url}, timeout=timeout
-                        )
-                    except Exception as e:
-                        log_debug('S4f series download request failed: ' + str(e))
-                        return
+                        try:
+                            response = sess.get(
+                                post_url, headers={'Referer': url}, timeout=timeout
+                            )
+                        except Exception as e:
+                            log_debug('S4f series download request failed: ' + str(e))
+                            last_error = e
+                            continue
 
-                    html, data = response.text, response.content
+                        # Read once: a second read of the body is empty.
+                        data = response.nodecode(True).content
+                        html = data.decode('utf-8', errors='replace')
 
-            if data[:4] != b'PK\x03\x04':
-                # The page answered with the download form instead of the
-                # archive. Replay it as printed; the captcha response is not
-                # fabricated, so this only completes for a vetted session.
-                data = self._series_form(sess, html, post_url, timeout)
+                if data[:4] != b'PK\x03\x04':
+                    # The page answered with the download form instead of the
+                    # archive. Replay it as printed; the captcha response is not
+                    # fabricated, so this only completes for a vetted session.
+                    data = self._series_form(sess, html, post_url, timeout)
 
-            if data and data[:4] == b'PK\x03\x04':
+                if data and data[:4] == b'PK\x03\x04':
 
-                filename = unquote_plus(post_url.rpartition('/')[2].split('?')[0]) or 'subtitle.zip'
-                filename = re.sub(r'[\\/:*?"<>|]', '_', filename)
+                    filename = unquote_plus(post_url.rpartition('/')[2].split('?')[0]) or 'subtitle.zip'
+                    filename = re.sub(r'[\\/:*?"<>|]', '_', filename)
 
-                return self._extract(path, filename, data, timeout)
+                    return self._extract(path, filename, data, timeout)
 
-            if self._captcha(html):
+                if self._captcha(html):
 
-                # The token that clears this is minted per request and answers
-                # only the page it was solved on, so it cannot be replayed or
-                # bought with a cookie: the browser has to produce the file.
-                log_debug('S4f series download is captcha gated, asking for the browser hand-off')
+                    # Gated on this transport, but the other one may pass: the
+                    # same page gates fingerprints independently, and a browser
+                    # elsewhere may see no challenge at all. Record and retry.
+                    log_debug('S4f series download captcha gated on {0}, trying next transport'.format(name))
+                    last_gate = 'captcha'
 
-                raise Gated()
+                elif self._anubis(html):
 
-            log_debug('S4f series download returned no archive')
+                    # Proof-of-work with no captcha widget to tick: worth one
+                    # retry through the other transport for the same reason, then
+                    # the browser only has to load the page and wait out the check
+                    # while the worker picks up the download address it lands on.
+                    log_debug('S4f series download Anubis gated on {0}, trying next transport'.format(name))
+                    last_gate = 'pass'
 
-            return
-        finally:
-            impersonate.close(sess)
+                else:
+
+                    # A clean page answers for every transport: nothing left to
+                    # escalate, even if an earlier leg was gated.
+                    last_gate = None
+                    log_debug('S4f series download returned no archive')
+            finally:
+                transport.close(sess)
+
+        # Escalate on the last gated leg: an earlier gate that a later
+        # transport sailed through is stale, not a verdict.
+        if last_gate == 'captcha':
+
+            # The token that clears this is minted per request and answers
+            # only the page it was solved on, so it cannot be replayed or
+            # bought with a cookie: the browser has to produce the file.
+            log_debug('S4f series download is captcha gated everywhere, asking for the browser hand-off')
+
+            raise Gated()
+
+        if last_gate == 'pass':
+
+            log_debug('S4f series download is Anubis gated everywhere, asking for a browser pass')
+
+            raise NeedsPass(url)
+
+        if last_error is not None:
+            log_debug('S4f series download failed: {0}'.format(last_error))
+
+        return
 
     def _series_form(self, sess, html, referer, timeout):
 
@@ -471,6 +516,14 @@ class S4f:
             return None
 
         return response.content
+
+    @staticmethod
+    def _anubis(html):
+
+        if isinstance(html, bytes):
+            html = html.decode('utf-8', errors='replace')
+
+        return 'anubis_challenge' in html or 'not a bot' in html.lower()
 
     @staticmethod
     def _captcha(html):

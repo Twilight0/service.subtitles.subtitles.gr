@@ -143,10 +143,6 @@ msgctxt "#30242"
 msgid "Session cookie (PHPSESSID)"
 msgstr "Session cookie (PHPSESSID)"
 
-msgctxt "#30252"
-msgid "Install curl_cffi dependency"
-msgstr "Εγκατάσταση εξάρτησης curl_cffi"
-
 msgctxt "#30262"
 msgid "Session saved"
 msgstr "Το session αποθηκεύτηκε"
@@ -159,10 +155,6 @@ msgctxt "#30272"
 msgid "Installation could not be completed.\n\nEnable a repository that hosts %s and try again."
 msgstr "Η εγκατάσταση δεν ολοκληρώθηκε.\n\nΕνεργοποιήστε ένα αποθετήριο που περιέχει το %s και δοκιμάστε ξανά."
 
-msgctxt "#30273"
-msgid "curl_cffi enabled, restart Kodi"
-msgstr "Το curl_cffi ενεργοποιήθηκε, επανεκκινήστε το Kodi"
-
 msgctxt "#30274"
 msgid "%s could not be enabled."
 msgstr "Δεν ήταν δυνατή η ενεργοποίηση του %s."
@@ -170,10 +162,6 @@ msgstr "Δεν ήταν δυνατή η ενεργοποίηση του %s."
 msgctxt "#30276"
 msgid "Enable %s %s?"
 msgstr "Ενεργοποίηση του %s %s;"
-
-msgctxt "#30277"
-msgid "curl_cffi ready"
-msgstr "Το curl_cffi είναι έτοιμο"
 
 msgctxt "#30280"
 msgid "Cache deleted"
@@ -243,6 +231,10 @@ msgctxt "#30296"
 msgid "Seconds to wait for a search response before giving up."
 msgstr "Δευτερόλεπτα αναμονής απάντησης αναζήτησης πριν την εγκατάλειψη."
 
+msgctxt "#30297"
+msgid "TvSubtitles.gr"
+msgstr "TvSubtitles.gr"
+
 msgctxt "#30298"
 msgid "Minimum filename match score for a subtitle to be marked as in sync."
 msgstr "Ελάχιστη βαθμολογία ταύτισης ονόματος αρχείου για να χαρακτηριστεί ένας υπότιτλος συγχρονισμένος."
@@ -274,10 +266,6 @@ msgstr "Επικολλήστε το cookie PHPSESSID που λύσατε στο�
 msgctxt "#30306"
 msgid "Delete all cached search results. Use after provider changes."
 msgstr "Διαγραφή όλων των αποθηκευμένων αποτελεσμάτων. Χρήση μετά από αλλαγές παρόχων."
-
-msgctxt "#30307"
-msgid "Install the optional curl_cffi addon for older Kodi versions."
-msgstr "Εγκατάσταση του προαιρετικού addon curl_cffi για παλαιότερες εκδόσεις Kodi."
 
 msgctxt "#30308"
 msgid "Subtitles.gr"
@@ -394,6 +382,10 @@ msgstr "Εισαγωγή cookie Subs4Series"
 msgctxt "#30336"
 msgid "This page hands over the session cookie from your own logged-in browser. Nothing is solved or bypassed."
 msgstr "Αυτή η σελίδα παραδίδει το cookie συνεδρίας από τον δικό σας συνδεδεμένο περιηγητή. Δεν λύνεται και δεν παρακάμπτεται τίποτα."
+
+msgctxt "#30337"
+msgid "Searches TvSubtitles.gr, the series companion of Subtitles.gr, for greek episode subtitles. Leave enabled together with Subtitles.gr so movies and series are both covered."
+msgstr "Αναζητά ελληνικούς υπότιτλους επεισοδίων από το TvSubtitles.gr, τη σειρά-συνοδό του Subtitles.gr. Αφήστε το ενεργό μαζί με το Subtitles.gr ώστε να καλύπτονται ταινίες και σειρές."
 
 msgctxt "#30338"
 msgid "Open Subs4Series in the same browser, find a subtitle, then click the bookmark."
@@ -602,3 +594,19 @@ msgstr "Εμφάνιση καταχώρησης Φόρτωση τοπικού υ
 msgctxt "#30390"
 msgid "Load local subtitle..."
 msgstr "Φόρτωση τοπικού υπότιτλου..."
+
+msgctxt "#30393"
+msgid "Open this page and wait"
+msgstr "Ανοίξτε αυτή τη σελίδα και περιμένετε"
+
+msgctxt "#30394"
+msgid "Subs4Series check"
+msgstr "Έλεγχος Subs4Series"
+
+msgctxt "#30395"
+msgid "This page is proving you are human - no captcha to tick, just keep it open until the subtitle arrives."
+msgstr "Αυτή η σελίδα αποδεικνύει ότι είστε άνθρωπος - δεν έχει captcha για πάτημα, απλώς κρατήστε την ανοιχτή μέχρι να έρθει ο υπότιτλος."
+
+msgctxt "#30396"
+msgid "Open the page in your browser and wait for the check to pass, then the download continues by itself."
+msgstr "Ανοίξτε τη σελίδα στον περιηγητή σας και περιμένετε να περάσει ο έλεγχος· μετά η λήψη συνεχίζεται μόνη της."

@@ -71,6 +71,17 @@ class Gated(Exception):
     '''
 
 
+class NeedsPass(Exception):
+
+    '''
+    Raised when the provider is stopped by a gate with no captcha to tick -
+    typically Anubis proof-of-work, which the provider's HTTP client cannot
+    compute. Unlike Gated, there is no token to mint: the browser only has to
+    load the given page (and wait out the check), and the worker picks up the
+    download address it lands on.
+    '''
+
+
 def pick(filenames, allow_random=False):
 
     '''

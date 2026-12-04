@@ -10,13 +10,14 @@ single search.
 | Source | Movies | Series | Notes |
 |---|---|---|---|
 | GreekSubs.net | ✅ | ✅ | Includes whole-season packs |
-| Subs4Free | ✅ | — | Movies; no extra addons needed |
-| Subs4Series | — | ✅ | Needs `curl_cffi` (see below) |
-| SubDL | ✅ | ✅ | Needs `curl_cffi` (see below) |
+| Subs4Free | ✅ | — | |
+| Subs4Series | — | ✅ | |
+| SubDL | ✅ | ✅ | |
 | YIFI | ✅ | — | |
 | TVsubtitles.net | — | ✅ | |
 | Moviesubtitles.org | ✅ | — | |
-| Subtitles.gr | ✅ | ✅ | Off by default — site unreachable |
+| Subtitles.gr | ✅ | — | |
+| TvSubtitles.gr | — | ✅ | Series companion of Subtitles.gr |
 
 Results are Greek. Sources that also carry other languages are filtered, with
 one exception: the opt-in translation fallback, which offers English
@@ -45,14 +46,14 @@ subtitles and translates them to Greek when you download them.
 - **Fully translated UI** in English and Greek, including help text for
   every setting.
 
-## The two power sources
+## The bot-walled sources
 
-Subs4Series and SubDL sit behind Cloudflare-grade bot protection that
-plain Python requests cannot pass. The addon ships an optional bridge for
-them:
-
-1. In settings, run **Install curl_cffi dependency**, then restart Kodi.
-2. The Subs4Series and SubDL toggles unlock automatically; enable them.
+Subs4Series, SubDL and Addic7ed sit behind Cloudflare-grade bot protection.
+There is no native module to install: every request goes through netclient's
+modernized standard-library handshake (Chrome150 cipher order, ALPN, no legacy
+protocols) with a non-JS User-Agent. That combination passes the modern-client
+checks on its own, and it works everywhere Kodi runs, including Android, where
+addon directories are mounted noexec and native libraries can never load.
 
 Subs4Series additionally puts a per-request reCAPTCHA in front of *downloads*.
 There is no captcha solver here by design, and no cookie can stand in for it:
@@ -142,7 +143,26 @@ other tab of the same address is told by it through the browser's own storage.
 - Kodi 20+ (Nexus and up)
 - Bundled framework modules: tulip 4, parsers, unicache, netclient,
   fuzzywuzzy (pulled in automatically)
-- `script.module.curlcffi` — optional, only for Subs4Series and SubDL
+- No native modules required
+
+## Tests
+
+The add-on carries its own test suite, offline and live:
+
+```bash
+cd service.subtitles.subtitles.gr
+python3 -m unittest discover -s tests -p "test_*.py" -v
+```
+
+- `tests/test_units.py` - filters, transport rules, the hand-off page, the
+  language files, and the absence of any native dependency
+- `tests/test_live_providers.py` - every provider searched and downloaded
+  against its live site
+- `tests/test_userscript.py` - the hand-off JavaScript, run in node against
+  the pages the site actually serves
+
+Only Kodi's own C bindings are mocked; tulip, netclient, domparsers and
+unicache are the real modules, so the code under test is the code that ships.
 
 ## Notes
 

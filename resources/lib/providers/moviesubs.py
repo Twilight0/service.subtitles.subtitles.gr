@@ -31,7 +31,10 @@ class Moviesubs:
     def __init__(self):
 
         self.list = []
-        self.base_link = 'https://www.moviesubtitles.org/'
+        # This site serves a self-signed certificate, so https cannot be
+        # verified and the provider is useless over TLS. Its own pages link
+        # to each other over plain http, and that is what is used here.
+        self.base_link = 'http://www.moviesubtitles.org/'
         self.search_link = self.base_link + 'search.php'
         self.user_agent = (
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -55,7 +58,11 @@ class Moviesubs:
 
     def _search(self, title, timeout):
 
-        req = Request(self.search_link, data=urlencode({'q': title}).encode('utf-8'))
+        # The search answers a GET: a POST is served the front page instead of
+        # the results, which looks like "no subtitles for this movie".
+        url = '{0}?{1}'.format(self.search_link, urlencode({'q': title}))
+
+        req = Request(url)
         req.add_header('User-Agent', self.user_agent)
         req.add_header('Referer', self.base_link)
 
