@@ -8,14 +8,16 @@
     See LICENSES/GPL-3.0-only for more information.
 '''
 
-import re, unicodedata
+import re
+from time import monotonic
 import shutil
 import threading
 from shutil import copy
 from os.path import splitext, exists, split as os_split
 from resources.lib.providers import s4f, subtitlesgr, tvsubtitlesgr, subztv, yifi, tvsubs, moviesubs, subdl, addic7ed
 from resources.lib.utils import translator
-from resources.lib.utils.tools import Cancelled, Gated, NeedsPass
+from resources.lib.utils.match import FITS, latin, other_episode, other_show, playing
+from resources.lib.utils.tools import FAILED, Cancelled, Gated, NeedsPass, failed
 from tulip import kodi as control
 from tulip.kodi import i18n as lang
 from tulip.log import log as log_debug
@@ -80,6 +82,9 @@ PROGRESS_DELAY = 0
 # hosts, short enough that a stalled one cannot freeze the modal dialog.
 SEARCH_TIMEOUT = 60.0
 
+# With results in hand, a site that has not answered by now is not waited for.
+PATIENCE = 20.0
+
 
 class Sources(object):
 
@@ -102,7 +107,10 @@ class Sources(object):
         self.sink = sink
         self.total = len(jobs)
         self.done = 0
-        self._last = ''
+        self.failed = 0
+        self.cancelled = False
+        self.waiting = [source for source, _call in jobs]
+        self.closed = False
         self.lock = threading.Lock()
 
     def _run(self, source, call):
@@ -112,10 +120,16 @@ class Sources(object):
         except Exception as e:
             log_debug('{0} raised while searching: {1}'.format(source, e))
             item = None
+            failed(source, e)
 
         with self.lock:
+
+            if self.closed:
+                # the list is on screen already
+                return
+
             self.done += 1
-            self._last = source
+            self.waiting.remove(source)
 
             if item:
                 self.sink.extend(item)
@@ -144,7 +158,7 @@ class Sources(object):
         to die as daemon threads.
         '''
 
-        waited = 0.0
+        started, waited = monotonic(), 0.0
 
         while self.done < self.total and waited < SEARCH_TIMEOUT:
 
@@ -155,23 +169,35 @@ class Sources(object):
             except Exception:
                 pass
 
-            with self.lock:
-                done, source = self.done, self._last
+            if dialog.is_canceled():
+                self.cancelled = True
+                break
 
+            with self.lock:
+                done, found = self.done, len(self.sink)
+                names = [SOURCE_LABELS.get(i, i) for i in self.waiting]
+
+            if found and waited >= PATIENCE:
+                break
+
+            # the sites still being waited for, each once
             dialog.update(
                 int(done * 100 / self.total),
                 '{0}  ({1}/{2})'.format(
-                    SOURCE_LABELS.get(source, source), done, self.total
+                    ', '.join(sorted(set(names), key=names.index)), done, self.total
                 )
             )
             control.sleep(100)
-            waited += 0.1
+            waited = monotonic() - started
+
+        with self.lock:
+            self.closed = True
 
         if self.done < self.total:
 
             log_debug(
-                'Search gave up after {0:.0f}s with {1}/{2} sources answered'.format(
-                    SEARCH_TIMEOUT, self.done, self.total
+                'Search ended after {0:.0f}s with {1}/{2} sources answered, without {3}'.format(
+                    waited, self.done, self.total, ', '.join(self.waiting)
                 )
             )
 
@@ -214,185 +240,89 @@ class Search:
 
             return
 
-        dup_removal = False
-
         try:
-            imdb = control.infoLabel('{0}.IMDBNumber'.format(infolabel_prefix)) or '0'
+            imdb = control.infoLabel('{0}.IMDBNumber'.format(infolabel_prefix))
         except Exception:
-            imdb = '0'
+            imdb = ''
+
+        # Kodi's own scraper fills this label with TMDb's number. A typed search
+        # is not about the video that plays.
+        imdb = imdb if str(imdb).startswith('tt') and not query else '0'
 
         def _imdb_query(base):
             return '{0}/imdb={1}'.format(base, imdb)
 
-        # English fallback jobs and the saved-scan query, filled per branch
-        # below; consumed once after the Greek pass.
-        en_jobs = []
-        saved_query = None
+        show = season = episode = None
 
-        if not query:
-
-            title = control.infoLabel('{0}.Title'.format(infolabel_prefix))
-
-            title = match_title = re.sub(r'\[/?COLOR.*?\]', '', title)
-
-            if True:
-
-                if re.search(r'[^\x00-\x7F]+', title) is not None:
-
-                    title = control.infoLabel('{0}.OriginalTitle'.format(infolabel_prefix))
-
-                title = unicodedata.normalize('NFKD', title).encode('ascii', 'ignore').decode('ascii')
-                title = re.sub(r'\[/?COLOR.*?\]', '', title)
-                year = control.infoLabel('{0}.Year'.format(infolabel_prefix))
-                tvshowtitle = control.infoLabel('{0}.TVshowtitle'.format(infolabel_prefix))
-                season = control.infoLabel('{0}.Season'.format(infolabel_prefix))
-
-                if len(season) == 1:
-
-                    season = '0' + season
-
-                episode = control.infoLabel('{0}.Episode'.format(infolabel_prefix))
-
-                if len(episode) == 1:
-                    episode = '0' + episode
-
-                if 's' in episode.lower():
-                    season, episode = '0', episode[-1:]
-
-                if tvshowtitle != '':  # episode
-
-                    title_query = '{0} {1}'.format(tvshowtitle, title)
-                    season_episode_query = '{0} S{1} E{2}'.format(tvshowtitle, season, episode)
-                    season_episode_query_nospace = '{0} S{1}E{2}'.format(tvshowtitle, season, episode)
-
-                    threads = [
-                        ('subtitlesgr', lambda: self.subtitlesgr(season_episode_query_nospace)),
-                        ('tvsubtitlesgr', lambda: self.tvsubtitlesgr(season_episode_query_nospace)),
-                        ('s4f_series', lambda: self.s4f_series(_imdb_query(season_episode_query_nospace))),
-                        ('subztv', lambda: self.subztv(_imdb_query(season_episode_query_nospace))),
-                        ('tvsubs', lambda: self.tvsubs(_imdb_query(season_episode_query_nospace))),
-                        ('subdl', lambda: self.subdl(_imdb_query(season_episode_query_nospace)))
-                    ]
-
-                    en_jobs = [
-                        ('subdl_tr', lambda: self.subdl_en(_imdb_query(season_episode_query_nospace))),
-                        ('tvsubs_tr', lambda: self.tvsubs_en(_imdb_query(season_episode_query_nospace))),
-                        ('addic7ed', lambda: self.addic7ed(season_episode_query_nospace)),
-                    ]
-
-                    saved_query = season_episode_query_nospace
-
-                    dup_removal = True
-
-                    log_debug('Dual query used for subtitles search: ' + title_query + ' / ' + season_episode_query)
-
-                    if control.setting('queries') == 'true':
-
-                        threads.extend(
-                            [
-                                ('subtitlesgr', lambda: self.subtitlesgr(title_query)),
-                                ('subtitlesgr', lambda: self.subtitlesgr(season_episode_query)),
-                                ('tvsubtitlesgr', lambda: self.tvsubtitlesgr(season_episode_query)),
-                                ('s4f_series', lambda: self.s4f_series(_imdb_query(title_query))),
-                                ('subztv', lambda: self.subztv(_imdb_query(title_query))),
-                                ('subdl', lambda: self.subdl(_imdb_query(title_query)))
-                            ]
-                        )
-
-                elif year != '':  # movie
-
-                    query = '{0} ({1})'.format(title, year)
-
-                    threads = [
-                        ('subtitlesgr', lambda: self.subtitlesgr(query)),
-                        ('s4f', lambda: self.s4f(_imdb_query(query))),
-                        ('subztv', lambda: self.subztv(_imdb_query(query))),
-                        ('yifi', lambda: self.yifi(_imdb_query(query))),
-                        ('moviesubs', lambda: self.moviesubs(_imdb_query(query))),
-                        ('subdl', lambda: self.subdl(_imdb_query(query)))
-                    ]
-
-                    en_jobs = [
-                        ('subtitlesgr_tr', lambda: self.subtitlesgr_en(query)),
-                        ('subdl_tr', lambda: self.subdl_en(_imdb_query(query))),
-                        ('moviesubs_tr', lambda: self.moviesubs_en(_imdb_query(query))),
-                        ('yifi_tr', lambda: self.yifi_en(_imdb_query(query))),
-                    ]
-
-                    saved_query = query
-
-                else:  # file
-
-                    query, year = control.cleanmovietitle(title)
-
-                    if year != '':
-
-                        query = '{0} ({1})'.format(query, year)
-
-                    threads = [
-                        ('subtitlesgr', lambda: self.subtitlesgr(query)),
-                        ('s4f', lambda: self.s4f(_imdb_query(query))),
-                        ('subztv', lambda: self.subztv(_imdb_query(query))),
-                        ('yifi', lambda: self.yifi(_imdb_query(query))),
-                        ('moviesubs', lambda: self.moviesubs(_imdb_query(query))),
-                        ('subdl', lambda: self.subdl(_imdb_query(query)))
-                    ]
-
-                    en_jobs = [
-                        ('subtitlesgr_tr', lambda: self.subtitlesgr_en(query)),
-                        ('subdl_tr', lambda: self.subdl_en(_imdb_query(query))),
-                        ('moviesubs_tr', lambda: self.moviesubs_en(_imdb_query(query))),
-                        ('yifi_tr', lambda: self.yifi_en(_imdb_query(query))),
-                    ]
-
-                    saved_query = query
-
-                if control.setting('translate') == 'true':
-
-                    log_debug('Translate enabled, querying English sources too')
-
-                    threads.extend(en_jobs)
-
-                Sources(threads, self.list).collect()
-
-                if not dup_removal:
-
-                    log_debug('Query used for subtitles search: ' + query)
-
-                self.query = str(query) if query is not None else None
-                self.query_imdb = _imdb_query(self.query) if self.query else None
-
-        else:  # Manual query
+        if query:
 
             query = match_title = str(query)
+            threads, en_jobs = self._typed_jobs(query, _imdb_query(query))
 
-            threads = [
-                ('subtitlesgr', lambda: self.subtitlesgr(query)),
-                ('tvsubtitlesgr', lambda: self.tvsubtitlesgr(query)),
-                ('s4f', lambda: self.s4f(_imdb_query(query))),
-                ('s4f_series', lambda: self.s4f_series(_imdb_query(query))),
-                ('subztv', lambda: self.subztv(_imdb_query(query))),
-                ('yifi', lambda: self.yifi(_imdb_query(query))),
-                ('tvsubs', lambda: self.tvsubs(_imdb_query(query))),
-                ('moviesubs', lambda: self.moviesubs(_imdb_query(query))),
-                ('subdl', lambda: self.subdl(_imdb_query(query)))
-            ]
+        else:
 
-            en_jobs = [
-                ('subdl_tr', lambda: self.subdl_en(_imdb_query(query))),
-                ('tvsubs_tr', lambda: self.tvsubs_en(_imdb_query(query))),
-                ('moviesubs_tr', lambda: self.moviesubs_en(_imdb_query(query))),
-                ('yifi_tr', lambda: self.yifi_en(_imdb_query(query))),
-                ('addic7ed', lambda: self.addic7ed(query)),
-            ]
+            title = match_title = self._label('Title')
+            year = self._label('Year')
+            show = self._label('TVshowtitle')
 
-            saved_query = query
+            if show:
 
-            if control.setting('translate') == 'true':
+                show = latin(show) or show
+                season, episode = self._number('Season'), self._label('Episode')
 
-                threads.extend(en_jobs)
+                if 's' in episode.lower():
+                    # a special: Kodi writes "S3"
+                    season, episode = 0, int(re.sub(r'\D', '', episode) or 0)
+                else:
+                    episode = self._number('Episode')
 
-            Sources(threads, self.list).collect()
+                # Subtitles.gr names many episodes by their title alone
+                title = latin(title) or latin(self._label('OriginalTitle'))
+                query = '{0} S{1:02d}E{2:02d}'.format(show, season, episode)
+                threads, en_jobs = self._episode_jobs(
+                    query, _imdb_query(query), '{0} {1}'.format(show, title) if title else None
+                )
+
+            else:
+
+                if re.search(r'[^\x00-\x7F]', title):
+                    title = latin(self._label('OriginalTitle')) or latin(title) or title
+                else:
+                    title = latin(title)
+
+                if title and not year:
+
+                    # a file without details
+                    clean, year = control.cleanmovietitle(title)
+                    title = clean or title
+
+                query = '{0} ({1})'.format(title, year) if year else title
+                threads, en_jobs = self._film_jobs(query, _imdb_query(query))
+
+                if not title:
+                    # Two sites need only the number; the others would answer a
+                    # bare year with every film of that year.
+                    threads = [i for i in threads if i[0] in ('subztv', 'yifi') and imdb != '0']
+                    en_jobs = []
+
+        log_debug('Query used for subtitles search: ' + query)
+
+        saved_query = query
+        self.query, self.query_imdb = query, _imdb_query(query)
+
+        if control.setting('translate') == 'true':
+
+            log_debug('Translate enabled, querying English sources too')
+
+            threads = threads + en_jobs
+
+        sources = Sources(threads, self.list)
+        FAILED.clear()
+        sources.collect()
+
+        if show:
+
+            self.list = [i for i in self.list if not other_episode(i['name'], season, episode)]
 
         if saved_query is not None:
 
@@ -400,35 +330,35 @@ class Search:
 
         if len(self.list) == 0:
 
+            if not sources.cancelled:
+
+                silent = len(FAILED) + len(set(sources.waiting))
+
+                control.infoDialog(
+                    lang(30398).format(silent, len({i for i, _call in threads})) if silent else lang(30397)
+                )
+
             control.directory(self.syshandle)
 
             return
 
-        f = []
+        # Each row once: two searches of a site can bring the same one
+        seen, rows = set(), []
 
-        # noinspection PyUnresolvedReferences
-        f += [i for i in self.list if i['source'] == 'saved']
-        f += [i for i in self.list if i['source'] == 'subtitlesgr']
-        f += [i for i in self.list if i['source'] == 'tvsubtitlesgr']
-        f += [i for i in self.list if i['source'] == 'subtitlesgr_tr']
-        f += [i for i in self.list if i['source'] == 'subztv']
-        f += [i for i in self.list if i['source'] == 's4f']
-        f += [i for i in self.list if i['source'] == 's4f_series']
-        f += [i for i in self.list if i['source'] == 'yifi']
-        f += [i for i in self.list if i['source'] == 'tvsubs']
-        f += [i for i in self.list if i['source'] == 'moviesubs']
-        f += [i for i in self.list if i['source'] == 'subdl']
-        f += [i for i in self.list if i['source'] == 'yifi_tr']
-        f += [i for i in self.list if i['source'] == 'subdl_tr']
-        f += [i for i in self.list if i['source'] == 'tvsubs_tr']
-        f += [i for i in self.list if i['source'] == 'moviesubs_tr']
-        f += [i for i in self.list if i['source'] == 'addic7ed']
+        for i in self.list:
 
-        self.list = f
+            if (i['source'], i['url']) not in seen:
+                seen.add((i['source'], i['url']))
+                rows.append(i)
 
-        if dup_removal:
+        self.list = rows
+        release = playing(control.infoLabel('{0}.FilenameAndPath'.format(
+            'Player' if infolabel_prefix == 'VideoPlayer' else infolabel_prefix
+        )))
 
-            self.list = [dict(t) for t in {tuple(d.items()) for d in self.list}]
+        for i in self.list:
+
+            i['fit'] = release.score(i['title']) if release else 0
 
         for i in self.list:
 
@@ -487,7 +417,10 @@ class Search:
             order = ['saved'] + [s for s in SOURCE_LABELS if s != 'saved']
             rank = {source: index for index, source in enumerate(order)}
 
-            self.list = sorted(self.list, key=lambda k: rank.get(k['source'], 99))
+            # Another show's rows last, then what fits the video that plays.
+            self.list = sorted(self.list, key=lambda k: (
+                _lang_rank(k), bool(show) and other_show(k['title'], show), -k['fit'], rank.get(k['source'], 99)
+            ))
 
         else:
 
@@ -535,15 +468,91 @@ class Search:
 
             item = control.item(label=lang_name, label2=i['name'])
             item.setArt({'icon': str(i['rating'])[:1], 'thumb': thumb})
-            if ratio(splitext(i['title'].lower())[0], splitext(match_title)[0]) >= int(control.setting('sync_probability')):
-                item.setProperty('sync', 'true')
+
+            if release:
+                fits = i.get('fit', 0) >= FITS
             else:
-                item.setProperty('sync', 'false')
+                fits = ratio(
+                    splitext(i['title'].lower())[0], splitext(match_title.lower())[0]
+                ) >= int(control.setting('sync_probability'))
+
+            item.setProperty('sync', 'true' if fits else 'false')
             item.setProperty('hearing_imp', i.get('hearing_imp', 'false'))
 
             control.addItem(handle=self.syshandle, url=u, listitem=item, isFolder=False)
 
         control.directory(self.syshandle)
+
+    @staticmethod
+    def _label(name):
+
+        '''What Kodi knows about the video, without colour marks.'''
+
+        label = control.infoLabel('{0}.{1}'.format(infolabel_prefix, name)) or ''
+
+        return re.sub(r'\[/?COLOR.*?\]', '', label).strip()
+
+    def _number(self, name):
+
+        label = self._label(name)
+
+        return int(label) if label.isdigit() else 0
+
+    def _typed_jobs(self, query, with_id):
+
+        return [
+            ('subtitlesgr', lambda: self.subtitlesgr(query)),
+            ('tvsubtitlesgr', lambda: self.tvsubtitlesgr(query)),
+            ('s4f', lambda: self.s4f(with_id)),
+            ('s4f_series', lambda: self.s4f_series(with_id)),
+            ('subztv', lambda: self.subztv(with_id)),
+            ('yifi', lambda: self.yifi(with_id)),
+            ('tvsubs', lambda: self.tvsubs(with_id)),
+            ('moviesubs', lambda: self.moviesubs(with_id)),
+            ('subdl', lambda: self.subdl(with_id))
+        ], [
+            ('subdl_tr', lambda: self.subdl_en(with_id)),
+            ('tvsubs_tr', lambda: self.tvsubs_en(with_id)),
+            ('moviesubs_tr', lambda: self.moviesubs_en(with_id)),
+            ('yifi_tr', lambda: self.yifi_en(with_id)),
+            ('addic7ed', lambda: self.addic7ed(query)),
+        ]
+
+    def _film_jobs(self, query, with_id):
+
+        return [
+            ('subtitlesgr', lambda: self.subtitlesgr(query)),
+            ('s4f', lambda: self.s4f(with_id)),
+            ('subztv', lambda: self.subztv(with_id)),
+            ('yifi', lambda: self.yifi(with_id)),
+            ('moviesubs', lambda: self.moviesubs(with_id)),
+            ('subdl', lambda: self.subdl(with_id))
+        ], [
+            ('subtitlesgr_tr', lambda: self.subtitlesgr_en(query)),
+            ('subdl_tr', lambda: self.subdl_en(with_id)),
+            ('moviesubs_tr', lambda: self.moviesubs_en(with_id)),
+            ('yifi_tr', lambda: self.yifi_en(with_id)),
+        ]
+
+    def _episode_jobs(self, query, with_id, by_title):
+
+        jobs = [
+            ('subtitlesgr', lambda: self.subtitlesgr(query)),
+            ('tvsubtitlesgr', lambda: self.tvsubtitlesgr(query)),
+            ('s4f_series', lambda: self.s4f_series(with_id)),
+            ('subztv', lambda: self.subztv(with_id)),
+            ('tvsubs', lambda: self.tvsubs(with_id)),
+            ('subdl', lambda: self.subdl(with_id))
+        ]
+
+        if by_title and control.setting('queries') == 'true':
+            jobs.append(('subtitlesgr', lambda: self.subtitlesgr(by_title)))
+
+        return jobs, [
+            ('subdl_tr', lambda: self.subdl_en(with_id)),
+            ('tvsubs_tr', lambda: self.tvsubs_en(with_id)),
+            ('addic7ed', lambda: self.addic7ed(query)),
+        ]
 
     @staticmethod
     def _query_parts(text):
@@ -1022,6 +1031,13 @@ class Download:
                     subtitle = None
                     cancelled = True
 
+                except Exception as e:
+
+                    # Without this the user saw a script error, not the notice
+                    log_debug('Translation failed: ' + str(e))
+
+                    subtitle = None
+
         elif provider is not None:
 
             try:
@@ -1034,6 +1050,10 @@ class Download:
                     subtitle = provider().download(path, url)
 
                     dialog.update(100)
+
+            except Cancelled:
+
+                cancelled = True
 
             except Gated:
 
@@ -1133,6 +1153,10 @@ class Download:
                 subtitle = provider().download(path, archive)
 
                 dialog.update(100)
+
+        except Cancelled:
+
+            return None
 
         except Gated:
 

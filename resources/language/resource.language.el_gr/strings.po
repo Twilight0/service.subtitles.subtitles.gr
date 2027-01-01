@@ -610,3 +610,11 @@ msgstr "Αυτή η σελίδα αποδεικνύει ότι είστε άνθ
 msgctxt "#30396"
 msgid "Open the page in your browser and wait for the check to pass, then the download continues by itself."
 msgstr "Ανοίξτε τη σελίδα στον περιηγητή σας και περιμένετε να περάσει ο έλεγχος· μετά η λήψη συνεχίζεται μόνη της."
+
+msgctxt "#30397"
+msgid "No subtitles found"
+msgstr "Δεν βρέθηκαν υπότιτλοι"
+
+msgctxt "#30398"
+msgid "No subtitles found. {0} of {1} sites did not answer"
+msgstr "Δεν βρέθηκαν υπότιτλοι. {0} από τις {1} σελίδες δεν απάντησαν"

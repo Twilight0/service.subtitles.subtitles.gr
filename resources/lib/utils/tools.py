@@ -8,13 +8,14 @@
     See LICENSES/GPL-3.0-only for more information.
 '''
 
-import re
+from http.client import HTTPException
 from random import choice
 from os.path import split as os_split
-from tulip import cleantitle
 from tulip import kodi as control
 from tulip.kodi import i18n as lang
+from tulip.log import log as log_debug
 from pickled import FunctionCache
+from resources.lib.utils.match import title_key
 
 
 cache_method = FunctionCache(control.join(control.dataPath, 'cache')).cache_method
@@ -42,16 +43,23 @@ def randomagent():
 
 def clean_title(title):
 
-    '''
-    Normalises a title for cross-site matching.
+    '''Normalises a title for cross-site matching.'''
 
-    tulip's cleantitle only strips a leading article in upper case, so
-    "The Matrix" and "Matrix" would not otherwise compare equal.
-    '''
+    return title_key(title)
 
-    title = re.sub(r'^(THE|A)\s+', '', str(title).strip().upper())
 
-    return cleantitle.get(title)
+# The sites that did not answer in this search
+FAILED = set()
+
+
+def failed(site, problem):
+
+    '''Writes down why a site gave nothing, and remembers it when it was the site.'''
+
+    log_debug('{0} failed while searching, reason: {1}'.format(site, problem))
+
+    if isinstance(problem, (HTTPException, OSError)):
+        FAILED.add(site.lower())
 
 
 class Cancelled(Exception):
