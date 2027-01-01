@@ -21,15 +21,14 @@
 import re
 import sys
 import json
-import zipfile
 import traceback
-from io import BytesIO
 from urllib.error import HTTPError
 from urllib.request import urlopen, Request
 from urllib.parse import quote_plus, unquote_plus
 
 from resources.lib.utils import transport
-from resources.lib.utils.tools import Cancelled, pick, cache_method, cache_duration, randomagent
+from resources.lib.utils.files import fetch, unzip
+from resources.lib.utils.tools import Cancelled, cache_method, cache_duration, randomagent
 from tulip import kodi as control
 from tulip.log import log as log_debug
 from tulip.cleantitle import replaceHTMLCodes
@@ -479,7 +478,7 @@ class Subdl:
                                         'Referer': self.base_link + '/'})
 
             try:
-                data = urlopen(req, timeout=timeout).read()
+                data = fetch(lambda: urlopen(req, timeout=timeout).read())
             except HTTPError as e:
                 # the file host is not challenged, but fall back to impersonation
                 sess = transport.session(timeout=timeout)
@@ -522,19 +521,10 @@ class Subdl:
 
         '''Unpacks the archive, converting Greek windows-1253 subs to UTF-8.'''
 
-        zip_file = zipfile.ZipFile(BytesIO(data))
-        subs = [i for i in zip_file.namelist() if i.lower().endswith(('.srt', '.sub'))]
+        target = unzip(path, data)
 
-        if not subs:
-            raise Exception('no subtitles inside archive')
-
-        subtitle = pick(subs)
-
-        with zip_file.open(subtitle) as source:
-
-            raw = source.read()
-
-        target = control.join(path, subtitle)
+        with open(target, 'rb') as subFile:
+            raw = subFile.read()
 
         with open(target, 'wb') as subFile:
             subFile.write(self._to_utf8(raw))

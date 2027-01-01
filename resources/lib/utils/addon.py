@@ -1022,6 +1022,13 @@ class Download:
                     subtitle = None
                     cancelled = True
 
+                except Exception as e:
+
+                    # Without this the user saw a script error, not the notice
+                    log_debug('Translation failed: ' + str(e))
+
+                    subtitle = None
+
         elif provider is not None:
 
             try:

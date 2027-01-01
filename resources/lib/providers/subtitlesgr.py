@@ -10,6 +10,7 @@
 
 from contextlib import closing
 from os.path import basename, split as os_split
+from resources.lib.utils.files import fetch, subtitles
 from resources.lib.utils.tools import Cancelled, pick, cache_method, cache_duration, randomagent
 import zipfile, re, sys, traceback, unicodedata
 from tulip import kodi as control
@@ -298,15 +299,13 @@ class Subtitlesgr:
 
             req = Request(url)
             req.add_header('User-Agent', randomagent())
-            opener = urlopen(req, timeout=int(control.setting('timeout')))
-            data = opener.read()
+            data = fetch(lambda: urlopen(req, timeout=int(control.setting('timeout'))).read())
             zip_file = zipfile.ZipFile(BytesIO(data))
-            opener.close()
             files = zip_file.namelist()
             files = [i for i in files if i.startswith('subs/')]
 
-            srt = [i for i in files if i.endswith(('.srt', '.sub'))]
-            archive = [i for i in files if i.endswith(('.rar', '.zip'))]
+            srt = subtitles(files)
+            archive = [i for i in files if i.lower().endswith(('.rar', '.zip'))]
 
             if len(srt) > 0:
 
@@ -382,7 +381,7 @@ class Subtitlesgr:
 
                                 [files.append(control.join(_dir, i)) for i in __files]
 
-                filenames = [i for i in files if i.endswith(('.srt', '.sub'))]
+                filenames = subtitles(files)
 
                 filename = pick(filenames)
 

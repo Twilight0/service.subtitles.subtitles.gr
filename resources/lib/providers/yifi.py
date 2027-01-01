@@ -15,9 +15,9 @@ import re
 import sys
 import json
 import traceback
-import zipfile
 
-from resources.lib.utils.tools import Cancelled, pick, cache_method, cache_duration, randomagent
+from resources.lib.utils.files import fetch, unpack
+from resources.lib.utils.tools import Cancelled, cache_method, cache_duration, randomagent
 from tulip import cleantitle
 from tulip import kodi as control
 from netclient import Net
@@ -25,7 +25,6 @@ from domparsers import parseDOM
 from tulip.cleantitle import replaceHTMLCodes
 from urllib.parse import quote_plus, unquote_plus
 from urllib.request import urlopen, Request
-from io import BytesIO
 from tulip.log import log as log_debug
 
 
@@ -198,58 +197,12 @@ class Yifi:
                 referer = referer[:-4]
             req.add_header('Referer', referer)
 
-            data = urlopen(req, timeout=timeout).read()
+            data = fetch(lambda: urlopen(req, timeout=timeout).read())
 
             filename = unquote_plus(url.rpartition('/')[2].split('?')[0]) or 'subtitle.zip'
             filename = re.sub(r'[\\/:*?"<>|]', '_', filename)
-            f = control.join(path, filename)
 
-            try:
-
-                zip_file = zipfile.ZipFile(BytesIO(data))
-                files = zip_file.namelist()
-                subs = [i for i in files if i.endswith(('.srt', '.sub'))]
-
-                if not subs:
-                    raise zipfile.BadZipFile('no subtitles inside archive')
-
-                subtitle = pick(subs)
-                zip_file.extract(subtitle, path)
-
-                return control.join(path, subtitle)
-
-            except zipfile.BadZipFile:
-
-                with open(f, 'wb') as subFile:
-                    subFile.write(data)
-
-                control.execute('Extract("{0}","{1}")'.format(f, path))
-
-                for _i in range(0, 10):
-
-                    try:
-
-                        _dirs, files = control.listDir(path)
-
-                        if any(i.endswith(('.srt', '.sub')) for i in files):
-                            break
-
-                        control.sleep(1000)
-
-                    except Exception:
-                        pass
-
-                _dirs, files = control.listDir(path)
-                filenames = [i for i in files if i.endswith(('.srt', '.sub'))]
-
-                if not filenames:
-                    log_debug('Yifi could not extract subtitle from archive')
-                    return
-
-                subtitle = pick(filenames)
-                control.deleteFile(f)
-
-                return control.join(path, subtitle)
+            return unpack(path, filename, data)
 
         except Cancelled:
 

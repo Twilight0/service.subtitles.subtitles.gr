@@ -17,14 +17,11 @@
 import re
 import sys
 import traceback
-import zipfile
-from io import BytesIO
 from urllib.parse import quote_plus, unquote_plus
 
 from resources.lib.utils import transport
-from resources.lib.utils.tools import (
-    Cancelled, pick, cache_method, cache_duration, clean_title
-)
+from resources.lib.utils.files import unzip
+from resources.lib.utils.tools import Cancelled, cache_method, cache_duration, clean_title
 from tulip import kodi as control
 from tulip.cleantitle import replaceHTMLCodes
 from tulip.log import log as log_debug
@@ -283,20 +280,4 @@ class Addic7ed:
     @staticmethod
     def _extract_zip(path, data):
 
-        zip_file = zipfile.ZipFile(BytesIO(data))
-        subs = [i for i in zip_file.namelist() if i.lower().endswith(('.srt', '.sub'))]
-
-        if not subs:
-            raise Exception('no subtitles inside archive')
-
-        subtitle = pick(subs)
-
-        with zip_file.open(subtitle) as source:
-            raw = source.read()
-
-        target = control.join(path, subtitle)
-
-        with open(target, 'wb') as subFile:
-            subFile.write(raw)
-
-        return target
+        return unzip(path, data)

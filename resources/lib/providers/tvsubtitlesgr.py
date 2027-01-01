@@ -25,6 +25,7 @@ from os.path import basename, split as os_split
 from urllib.parse import quote, quote_plus, urljoin, urlsplit, parse_qs
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
+from resources.lib.utils.files import fetch, subtitles
 from resources.lib.utils.tools import Cancelled, pick, cache_method, cache_duration
 from resources.lib.utils.transport import fake_user_agent
 from tulip import kodi as control
@@ -378,15 +379,13 @@ class Tvsubtitlesgr:
 
             req = Request(url)
             req.add_header('User-Agent', fake_user_agent())
-            opener = urlopen(req, timeout=int(control.setting('timeout')))
-            data = opener.read()
+            data = fetch(lambda: urlopen(req, timeout=int(control.setting('timeout'))).read())
             zip_file = zipfile.ZipFile(BytesIO(data))
-            opener.close()
             files = zip_file.namelist()
             files = [i for i in files if i.startswith('subs/')]
 
-            srt = [i for i in files if i.endswith(('.srt', '.sub'))]
-            archive = [i for i in files if i.endswith(('.rar', '.zip'))]
+            srt = subtitles(files)
+            archive = [i for i in files if i.lower().endswith(('.rar', '.zip'))]
 
             if len(srt) > 0:
 
@@ -462,7 +461,7 @@ class Tvsubtitlesgr:
 
                                 [files.append(control.join(_dir, i)) for i in __files]
 
-                filenames = [i for i in files if i.endswith(('.srt', '.sub'))]
+                filenames = subtitles(files)
 
                 filename = pick(filenames)
 
