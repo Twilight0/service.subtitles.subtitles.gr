@@ -1,3 +1,17 @@
+[B]4.5.0[/B]
+- Subtitles made for the video come first and carry the sync mark: the file's name is read for its release group, source, cut and size
+- Searches stop on Cancel, and after 20 seconds once there are results; the window names the sites it still waits for
+- Films with a Greek or other non-Latin title are searched by that title or their IMDb number, never by the year alone
+- Titles are matched however a site writes them (Ocean's Eleven, Spider-Man, S.W.A.T., Law & Order); rows for another episode are left out and another show's come last
+- A typed search no longer sends the IMDb number of the film that plays
+- Subs4Free is asked again when it refuses right after another download
+- GreekSubs.net gets a new session when a result's is used up, and a web page is never saved as a subtitle
+- One more try after a dropped connection or a slow answer, at every step of a download
+- Archives: rar (through vfs.rar or vfs.libarchive), folders, capital letters, .ass and .ssa, a zip or rar inside a zip; no name can write outside the folder
+- Greek subtitles in windows-1253 are saved as UTF-8
+- Fewer requests: an episode asks each site once, and YIFI's pages are opened only to download
+- A notice when nothing is found, and when sites did not answer
+
 [B]4.4.0[/B]
 - New TvSubtitles.gr provider for series: finds the series on the site's letter index, walks to the requested season and episode, and lists every Greek subtitle for it
 - Subtitles.gr provider enabled by default again and moved to HTTPS on both search and download hosts

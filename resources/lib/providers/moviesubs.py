@@ -13,17 +13,17 @@
 import re
 import sys
 import traceback
-import zipfile
 from urllib.error import HTTPError
 
-from resources.lib.utils.tools import Cancelled, pick, cache_method, cache_duration, randomagent
+from resources.lib.utils.files import fetch, steady, unpack
+from resources.lib.utils.match import relevant, title_key
+from resources.lib.utils.tools import Cancelled, cache_duration, cache_method, failed, randomagent
 from tulip import kodi as control
 from netclient import Net
 from tulip.cleantitle import replaceHTMLCodes
 from urllib.parse import quote_plus, unquote_plus, urlencode
 from urllib.request import urlopen, Request
 from tulip.log import log as log_debug
-from io import BytesIO
 
 
 class Moviesubs:
@@ -51,11 +51,6 @@ class Moviesubs:
 
         return query.strip()
 
-    @staticmethod
-    def _words(text):
-
-        return set(re.sub(r'[^a-z0-9 ]', '', text.lower()).split())
-
     def _search(self, title, timeout):
 
         # The search answers a GET: a POST is served the front page instead of
@@ -78,7 +73,7 @@ class Moviesubs:
     def get(self, query, language='gr'):
 
         self.list = []
-        query = self._split(query)
+        query = asked = self._split(query)
 
         try:
 
@@ -99,14 +94,14 @@ class Moviesubs:
                 r'<a href="/(movie-\d+[^"]*)">([^<]+?)\s*\((\d{4})\)</a>', page, flags=re.I
             )
 
-            wanted = self._words(title)
+            # the title as it was asked: the query above has lost its signs
+            title = re.sub(r'\s*\(?\d{4}\)?\s*$', '', asked)
+            films = [(href, replaceHTMLCodes(name)) for href, name, y in movies if y == year]
 
             movie = next(
-                (
-                    href for href, name, y in movies
-                    if y == year and wanted <= self._words(replaceHTMLCodes(name))
-                ),
-                None
+                (href for href, name in films if title_key(name) == title_key(title)), None
+            ) or next(
+                (href for href, name in films if relevant(name, title)), None
             )
 
             if movie is None:
@@ -143,7 +138,7 @@ class Moviesubs:
 
             traceback.print_tb(tb)
 
-            log_debug('Moviesubs failed at get function, reason: ' + str(e))
+            failed('moviesubs', e)
 
             return
 
@@ -197,9 +192,9 @@ class Moviesubs:
             timeout = int(control.setting('timeout'))
             headers = {'User-Agent': self.user_agent, 'Referer': url}
 
-            page = Net(user_agent=self.user_agent, timeout=timeout).http_GET(
+            page = steady(lambda: Net(user_agent=self.user_agent, timeout=timeout).http_GET(
                 url, headers={'Referer': url}
-            ).nodecode(True).content.decode('utf-8', errors='replace')
+            ).nodecode(True).content).decode('utf-8', errors='replace')
 
             wait_id = re.search(r'href="(download-\d+\.html)"', page, flags=re.I).groups()[0]
 
@@ -207,66 +202,18 @@ class Moviesubs:
             req.add_header('User-Agent', randomagent())
             req.add_header('Referer', url)
 
-            data = urlopen(req, timeout=timeout).read()
+            data = fetch(lambda: urlopen(req, timeout=timeout).read())
 
             filename = unquote_plus(wait_id.replace('.html', '.zip'))
             filename = re.sub(r'[\\/:*?"<>|]', '_', filename)
 
-            try:
-
-                zip_file = zipfile.ZipFile(BytesIO(data))
-                files = zip_file.namelist()
-                subs = [i for i in files if i.endswith(('.srt', '.sub'))]
-
-                if not subs:
-                    raise zipfile.BadZipFile('no subtitles inside archive')
-
-                subtitle = pick(subs)
-                zip_file.extract(subtitle, path)
-
-                return control.join(path, subtitle)
-
-            except zipfile.BadZipFile:
-
-                f = control.join(path, filename)
-
-                with open(f, 'wb') as subFile:
-                    subFile.write(data)
-
-                control.execute('Extract("{0}","{1}")'.format(f, path))
-
-                for _i in range(0, 10):
-
-                    try:
-
-                        _dirs, files = control.listDir(path)
-
-                        if any(i.endswith(('.srt', '.sub')) for i in files):
-                            break
-
-                        control.sleep(1000)
-
-                    except Exception:
-                        pass
-
-                _dirs, files = control.listDir(path)
-                filenames = [i for i in files if i.endswith(('.srt', '.sub'))]
-
-                if not filenames:
-                    log_debug('Moviesubs could not extract subtitle from archive')
-                    return
-
-                subtitle = pick(filenames)
-                control.deleteFile(f)
-
-                return control.join(path, subtitle)
+            return unpack(path, filename, data)
 
         except Cancelled:
 
             log_debug('Moviesubs download cancelled by user')
 
-
-            return
+            raise
 
         except Exception as e:
 

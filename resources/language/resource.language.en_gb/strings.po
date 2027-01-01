@@ -611,3 +611,11 @@ msgstr "This page is proving you are human - no captcha to tick, just keep it op
 msgctxt "#30396"
 msgid "Open the page in your browser and wait for the check to pass, then the download continues by itself."
 msgstr "Open the page in your browser and wait for the check to pass, then the download continues by itself."
+
+msgctxt "#30397"
+msgid "No subtitles found"
+msgstr ""
+
+msgctxt "#30398"
+msgid "No subtitles found. {0} of {1} sites did not answer"
+msgstr ""

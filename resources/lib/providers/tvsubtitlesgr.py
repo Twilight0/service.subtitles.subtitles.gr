@@ -15,22 +15,19 @@
 
 import re
 import sys
-import zipfile
 import traceback
-from contextlib import closing
 from difflib import SequenceMatcher
 from gzip import GzipFile
 from io import BytesIO
-from os.path import basename, split as os_split
-from urllib.parse import quote, quote_plus, urljoin, urlsplit, parse_qs
+from urllib.parse import quote, urljoin, urlsplit, parse_qs
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
-from resources.lib.utils.tools import Cancelled, pick, cache_method, cache_duration
+from resources.lib.utils.files import fetch, unpack
+from resources.lib.utils.tools import Cancelled, cache_duration, cache_method, failed
 from resources.lib.utils.transport import fake_user_agent
 from tulip import kodi as control
 from tulip.cleantitle import replaceHTMLCodes
 from tulip.log import log as log_debug
-from netclient import Net
 
 
 _DEAD_ALIASES = ('//tvsubs.greek-subtitles.com', '//tv.greek-subtitles.com')
@@ -148,7 +145,7 @@ class Tvsubtitlesgr:
 
             traceback.print_tb(tb)
 
-            log_debug('TvSubtitles.gr failed at get function, reason: ' + str(e))
+            failed('tvsubtitlesgr', e)
 
 
             return self.list
@@ -372,133 +369,18 @@ class Tvsubtitlesgr:
 
             url = ''.join([self.download_link, '/getp.php?id={0}'.format(ids[-1])])
 
-            url = Net(user_agent=fake_user_agent(), timeout=int(control.setting('timeout'))).http_GET(
-                url
-            ).get_url()
-
             req = Request(url)
             req.add_header('User-Agent', fake_user_agent())
-            opener = urlopen(req, timeout=int(control.setting('timeout')))
-            data = opener.read()
-            zip_file = zipfile.ZipFile(BytesIO(data))
-            opener.close()
-            files = zip_file.namelist()
-            files = [i for i in files if i.startswith('subs/')]
 
-            srt = [i for i in files if i.endswith(('.srt', '.sub'))]
-            archive = [i for i in files if i.endswith(('.rar', '.zip'))]
-
-            if len(srt) > 0:
-
-                if len(srt) > 1:
-                    srt = pick(srt)
-                else:
-                    srt = srt[0]
-
-                result = zip_file.open(srt).read()
-
-                subtitle = basename(srt)
-                subtitle = control.join(path, subtitle)
-
-                with open(subtitle, 'wb') as subFile:
-                    subFile.write(result)
-
-                return subtitle
-
-            elif len(archive) > 0:
-
-                if len(archive) > 1:
-                    archive = pick(archive)
-                else:
-                    archive = archive[0]
-
-                result = zip_file.open(archive).read()
-
-                f = control.join(path, os_split(url)[1])
-
-                with open(f, 'wb') as subFile:
-                    subFile.write(result)
-
-                dirs, files = control.listDir(path)
-
-                if len(files) == 0:
-                    return
-
-                if zipfile.is_zipfile(f):
-
-                    zipped = zipfile.ZipFile(f)
-                    zipped.extractall(path)
-
-                if not zipfile.is_zipfile(f):
-
-                    if control.infoLabel('System.Platform.Windows'):
-                        uri = "rar://{0}/".format(quote(f))
-                    else:
-                        uri = "rar://{0}/".format(quote_plus(f))
-
-                    dirs, files = control.listDir(uri)
-
-                else:
-
-                    dirs, files = control.listDir(path)
-
-                if dirs and not zipfile.is_zipfile(f):
-
-                    for dir in dirs:
-
-                        _dirs, _files = control.listDir(control.join(uri, dir))
-
-                        [files.append(control.join(dir, i)) for i in _files]
-
-                        if _dirs:
-
-                            for _dir in _dirs:
-
-                                _dir = control.join(_dir, dir)
-
-                                __dirs, __files = control.listDir(
-                                    control.join(uri, _dir)
-                                )
-
-                                [files.append(control.join(_dir, i)) for i in __files]
-
-                filenames = [i for i in files if i.endswith(('.srt', '.sub'))]
-
-                filename = pick(filenames)
-
-                if not control.exists(control.join(path, os_split(filename)[0])) and not zipfile.is_zipfile(f):
-                    control.makeFiles(control.join(path, os_split(filename)[0]))
-
-                subtitle = control.join(path, filename)
-
-                if not zipfile.is_zipfile(f):
-
-                    with closing(control.openFile(uri + filename)) as fn:
-
-                        try:
-                            output = bytes(fn.readBytes())
-                        except Exception:
-                            output = bytes(fn.read())
-
-                    content = output.decode('utf-16')
-
-                    with closing(control.openFile(subtitle, 'w')) as subFile:
-                        subFile.write(bytearray(content.encode('utf-8')))
-
-                fileparts = os_split(subtitle)[1].split('.')
-                # noinspection PyTypeChecker
-                result = control.join(os_split(subtitle)[0], 'subtitles.' + fileparts[len(fileparts)-1])
-
-                control.rename(subtitle, result)
-
-                return result
+            return unpack(path, 'subtitle.zip', fetch(
+                lambda: urlopen(req, timeout=int(control.setting('timeout'))).read()
+            ))
 
         except Cancelled:
 
             log_debug('TvSubtitles.gr download cancelled by user')
 
-
-            return
+            raise
 
         except Exception as e:
 

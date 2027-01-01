@@ -11,23 +11,23 @@
     See LICENSES/GPL-3.0-only for more information.
 '''
 
-import os
 import re
 import sys
 import traceback
-import zipfile
 from http.cookiejar import CookieJar
 from urllib.request import HTTPCookieProcessor, build_opener
 
-from resources.lib.utils.tools import Cancelled, Gated, NeedsPass, pick, cache_method, cache_duration, randomagent
+from resources.lib.utils.files import is_page, steady, unpack
+from resources.lib.utils.tools import (
+    Cancelled, Gated, NeedsPass, cache_duration, cache_method, failed, randomagent
+)
 from resources.lib.utils import transport
 from tulip import kodi as control
 from netclient import Net
 from domparsers import parseDOM
 from tulip.cleantitle import replaceHTMLCodes
-from urllib.parse import quote_plus, quote, unquote_plus, urlencode
-from urllib.request import urlopen, Request
-from io import BytesIO
+from urllib.parse import quote_plus, unquote_plus, urlencode
+from urllib.request import Request
 from tulip.log import log as log_debug
 
 
@@ -175,19 +175,18 @@ class S4f:
                 divs = parseDOM(result, 'div', attrs={'class': 'movie-download'})
                 divs = [i for i in divs if '/subtitles-in-greek' in i]
 
-                urls = [
-                    (
-                        parseDOM(i, 'a', ret='href')[0],
-                        parseDOM(i, 'a', ret='title')[0],
-                        re.findall(r'<b>(\d+)</b>DLs', i, flags=re.I)[0]
-                    )
-                    for i in divs if i
-                ]
+                urls = []
 
-                urls = [
-                    (self._absolute(self.base_link, i[0]), i[1].split('for ', 1)[1], i[2])
-                    for i in urls if i
-                ]
+                for i in divs:
+
+                    try:
+                        count = re.findall(r'<b>(\d+)</b>DLs', i, flags=re.I) or ['0']
+                        urls.append((
+                            self._absolute(self.base_link, parseDOM(i, 'a', ret='href')[0]),
+                            parseDOM(i, 'a', ret='title')[0].split('for ', 1)[-1], count[0]
+                        ))
+                    except IndexError:
+                        continue
 
             else:
 
@@ -222,7 +221,7 @@ class S4f:
 
             traceback.print_tb(tb)
 
-            log_debug('S4f failed at get function, reason: ' + str(e))
+            failed('s4f', e)
 
             return
 
@@ -323,17 +322,27 @@ class S4f:
                     'User-Agent': self.user_agent, 'Accept': '*/*', 'Referer': url, 'Origin': self.base_link
                 }
 
-                page = self._open(opener, url, headers, timeout)
-                control.sleep(3000)
+                # For a few seconds after another download the site answers with
+                # the subtitle's own page instead of the file, and gives it when
+                # asked again. Each time needs the new id the page carries.
+                for _i in range(0, 3):
 
-                pos = parseDOM(page, 'div', attrs={'class': 'download-btn'})[0]
-                pos = parseDOM(pos, 'input', ret='value', attrs={'name': 'id'})[0]
+                    page = steady(lambda: self._open(opener, url, headers, timeout))
+                    control.sleep(3000)
 
-                post_url = self.base_link + '/getSub.php'
-                post = {'id': pos, 'x': '107', 'y': '35'}
+                    pos = parseDOM(page, 'div', attrs={'class': 'download-btn'})[0]
+                    pos = parseDOM(pos, 'input', ret='value', attrs={'name': 'id'})[0]
 
-                surl = self._post_url(opener, post_url, post, headers, timeout)
-                data = self._read(opener, surl, headers, timeout)
+                    post_url = self.base_link + '/getSub.php'
+                    post = {'id': pos, 'x': '107', 'y': '35'}
+
+                    surl = steady(lambda: self._post_url(opener, post_url, post, headers, timeout))
+                    data = steady(lambda: self._read(opener, surl, headers, timeout))
+
+                    if not is_page(data):
+                        break
+
+                    log_debug('S4f sent us back to the page, asking again')
 
             filename = unquote_plus(surl.rpartition('/')[2].split('?')[0]) or 'subtitle.zip'
             filename = re.sub(r'[\\/:*?"<>|]', '_', filename)
@@ -344,8 +353,7 @@ class S4f:
 
             log_debug('S4f download cancelled by user')
 
-
-            return
+            raise
 
         except Gated:
 
@@ -537,26 +545,7 @@ class S4f:
 
         '''Unpacks an archive, falling back to rar extraction.'''
 
-        if filename.lower().endswith('.rar'):
-            return self._save_rar(path, filename, data, timeout)
-
-        try:
-
-            zip_file = zipfile.ZipFile(BytesIO(data))
-            files = zip_file.namelist()
-            subs = [i for i in files if i.endswith(('.srt', '.sub'))]
-
-            if not subs:
-                raise zipfile.BadZipFile('no subtitles inside archive')
-
-            subtitle = pick(subs)
-            zip_file.extract(subtitle, path)
-
-            return control.join(path, subtitle)
-
-        except zipfile.BadZipFile:
-
-            return self._save_rar(path, filename, data, timeout)
+        return unpack(path, filename, data)
 
     def _open(self, opener, url, headers, timeout):
 
@@ -600,37 +589,3 @@ class S4f:
         req.add_header('User-Agent', headers.get('User-Agent', randomagent()))
 
         return opener.open(req, timeout=timeout).geturl()
-
-    def _save_rar(self, path, filename, data, _timeout):
-
-        f = control.join(path, filename)
-
-        with open(f, 'wb') as subFile:
-            subFile.write(data)
-
-        control.execute('Extract("{0}","{1}")'.format(f, path))
-
-        for _i in range(0, 10):
-
-            try:
-
-                _dirs, files = control.listDir(path)
-
-                if any(i.endswith(('.srt', '.sub')) for i in files):
-                    break
-
-                control.sleep(1000)
-
-            except Exception:
-                pass
-
-        _dirs, files = control.listDir(path)
-        filenames = [i for i in files if i.endswith(('.srt', '.sub'))]
-
-        if not filenames:
-            log_debug('S4f could not extract subtitle from rar archive')
-            return
-
-        filename = pick(filenames)
-
-        return control.join(path, filename)

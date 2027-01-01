@@ -13,16 +13,17 @@
 import re
 import sys
 import traceback
-import zipfile
 
-from resources.lib.utils.tools import Cancelled, pick, cache_method, cache_duration, randomagent, clean_title
+from resources.lib.utils.files import fetch, steady, unpack
+from resources.lib.utils.tools import (
+    Cancelled, cache_duration, cache_method, clean_title, failed, randomagent
+)
 from tulip import kodi as control
 from netclient import Net
 from tulip.cleantitle import replaceHTMLCodes
 from urllib.parse import quote as urlquote, quote_plus, unquote_plus
 from urllib.request import urlopen, Request
 from tulip.log import log as log_debug
-from io import BytesIO
 
 
 class Tvsubs:
@@ -139,7 +140,7 @@ class Tvsubs:
 
             traceback.print_tb(tb)
 
-            log_debug('Tvsubs failed at get function, reason: ' + str(e))
+            failed('tvsubs', e)
 
             return
 
@@ -191,16 +192,16 @@ class Tvsubs:
             timeout = int(control.setting('timeout'))
             net = Net(user_agent=self.user_agent, timeout=timeout)
 
-            page = net.http_GET(
+            page = steady(lambda: net.http_GET(
                 url, headers={'Referer': url}
-            ).nodecode(True).content.decode('utf-8', errors='replace')
+            ).nodecode(True).content).decode('utf-8', errors='replace')
 
             wait_id = re.search(r'href="(download-\d+\.html)"', page, flags=re.I).groups()[0]
             wait_url = self.base_link + wait_id
 
-            raw = net.http_GET(
+            raw = steady(lambda: net.http_GET(
                 wait_url, headers={'Referer': url}
-            ).nodecode(True).content
+            ).nodecode(True).content)
 
             if isinstance(raw, bytes) and raw[:2] == b'\x1f\x8b':
                 # payload arrived still compressed, decompress manually
@@ -241,67 +242,19 @@ class Tvsubs:
                 req.add_header('User-Agent', randomagent())
                 req.add_header('Referer', wait_url)
 
-                data = urlopen(req, timeout=timeout).read()
+                data = fetch(lambda: urlopen(req, timeout=timeout).read())
 
                 filename = unquote_plus(data_url.rpartition('/')[2].split('?')[0]) or 'subtitle.zip'
 
             filename = re.sub(r'[\\/:*?"<>|]', '_', filename)
 
-            try:
-
-                zip_file = zipfile.ZipFile(BytesIO(data))
-                files = zip_file.namelist()
-                subs = [i for i in files if i.endswith(('.srt', '.sub'))]
-
-                if not subs:
-                    raise zipfile.BadZipFile('no subtitles inside archive')
-
-                subtitle = pick(subs)
-                zip_file.extract(subtitle, path)
-
-                return control.join(path, subtitle)
-
-            except zipfile.BadZipFile:
-
-                f = control.join(path, filename)
-
-                with open(f, 'wb') as subFile:
-                    subFile.write(data)
-
-                control.execute('Extract("{0}","{1}")'.format(f, path))
-
-                for _i in range(0, 10):
-
-                    try:
-
-                        _dirs, files = control.listDir(path)
-
-                        if any(i.endswith(('.srt', '.sub')) for i in files):
-                            break
-
-                        control.sleep(1000)
-
-                    except Exception:
-                        pass
-
-                _dirs, files = control.listDir(path)
-                filenames = [i for i in files if i.endswith(('.srt', '.sub'))]
-
-                if not filenames:
-                    log_debug('Tvsubs could not extract subtitle from archive')
-                    return
-
-                subtitle = pick(filenames)
-                control.deleteFile(f)
-
-                return control.join(path, subtitle)
+            return unpack(path, filename, data)
 
         except Cancelled:
 
             log_debug('Tvsubs download cancelled by user')
 
-
-            return
+            raise
 
         except Exception as e:
 
